@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link2 } from 'lucide-react';
+import { Folder, Link2 } from 'lucide-react';
 import type { Memo, SyncSettings } from '../types/memo';
 import { renderMarkdown } from '../lib/markdown';
+import { extractFolderFromContent, stripFolderFrontmatter } from '../lib/folders';
 import { resolveImageBlob } from '../lib/images';
 import { ImageLightbox } from './ImageLightbox';
 
@@ -12,6 +13,7 @@ interface PreviewPaneProps {
   backlinks: Memo[];
   onNavigateWikiLink: (targetTitle: string) => void;
   onSelectTag: (tag: string) => void;
+  onSelectFolder: (folder: string) => void;
   onSelectBacklink: (id: string) => void;
 }
 
@@ -22,17 +24,20 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
   backlinks,
   onNavigateWikiLink,
   onSelectTag,
+  onSelectFolder,
   onSelectBacklink,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
+
+  const memoFolder = useMemo(() => extractFolderFromContent(memo.content), [memo.content]);
+  const cleanBody = useMemo(() => stripFolderFrontmatter(memo.content), [memo.content]);
 
   const html = useMemo(
     () => renderMarkdown(memo.content, existingTitlesLower),
     [memo.content, existingTitlesLower]
   );
 
-  // Markdown内の data-image-path 画像を IndexedDB / Google Drive から解決して表示する
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -78,7 +83,6 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
     const target = e.target as HTMLElement | null;
     if (!target) return;
 
-    // 画像タップで拡大ライトボックスを開く
     if (target.tagName === 'IMG') {
       const imgEl = target as HTMLImageElement;
       if (imgEl.src && !imgEl.classList.contains('memo-image--error')) {
@@ -120,9 +124,21 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
 
       <div className="preview-scroll">
         <article className="preview-inner">
+          {memoFolder && (
+            <button
+              type="button"
+              className="preview-folder-pill"
+              onClick={() => onSelectFolder(memoFolder)}
+              title={`「${memoFolder}」フォルダで絞り込み`}
+            >
+              <Folder size={12} />
+              <span>{memoFolder.split('/').join(' / ')}</span>
+            </button>
+          )}
+
           <h2 className="preview-doc-title">{memo.title || '無題のメモ'}</h2>
 
-          {memo.content.trim() ? (
+          {cleanBody.trim() ? (
             <div
               ref={containerRef}
               id="memo-preview-content"

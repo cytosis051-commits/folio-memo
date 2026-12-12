@@ -2,6 +2,11 @@ import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import type { Memo, MemoSearchResult } from '../types/memo';
 import { normalizeImagePath } from './images';
+import {
+  extractFolderFromContent,
+  memoMatchesFolder,
+  stripFolderFrontmatter,
+} from './folders';
 
 marked.setOptions({
   gfm: true,
@@ -13,7 +18,6 @@ const URL_RE = /https?:\/\/[^\s)>"']+/g;
 const IMAGE_EMBED_WIKI_RE = /!\[\[([^\[\]\r\n]+?)\]\]/g;
 const IMAGE_MD_RELATIVE_RE = /!\[([^\]]*)\]\(((?:\.\/)?(?:images|attachments)\/[^)\s]+)\)/gi;
 const WIKI_LINK_RE = /\[\[([^\[\]\r\n]+?)\]\]/g;
-// 見出し(# タイトル)やURLフラグメントを除き、先頭または空白・句読点直後の #タグ を抽出
 const TAG_RE =
   /(^|[\s、。.,()（）「」【】])#([A-Za-z0-9_\-\/\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF\u3400-\u4DBF]+)/gu;
 
@@ -25,7 +29,8 @@ function stripCodeBlocks(text: string): string {
  * 本文中から #タグ を自動抽出する（重複除去・出現順維持）
  */
 export function extractTags(content: string): string[] {
-  const sanitized = stripCodeBlocks(content)
+  const body = stripFolderFrontmatter(content);
+  const sanitized = stripCodeBlocks(body)
     .replace(IMAGE_MD_RELATIVE_RE, ' ')
     .replace(IMAGE_EMBED_WIKI_RE, ' ')
     .replace(URL_RE, ' ');
@@ -44,10 +49,10 @@ export function extractTags(content: string): string[] {
 
 /**
  * 本文中から [[メモタイトル]] または [[メモタイトル|表示名]] の参照先タイトル一覧を抽出する
- * （![[画像]] は除外）
  */
 export function extractWikiLinks(content: string): string[] {
-  const sanitized = stripCodeBlocks(content).replace(IMAGE_EMBED_WIKI_RE, ' ');
+  const body = stripFolderFrontmatter(content);
+  const sanitized = stripCodeBlocks(body).replace(IMAGE_EMBED_WIKI_RE, ' ');
   const links = new Set<string>();
   let match: RegExpExecArray | null;
   WIKI_LINK_RE.lastIndex = 0;
@@ -85,9 +90,10 @@ function buildDriveImageFigure(rawPath: string, caption: string): string {
 }
 
 /**
- * MarkdownをHTMLへ変換し、画像（Driveキャッシュ対応）・[[内部リンク]]・#タグ を変換してサニタイズする
+ * MarkdownをHTMLへ変換（frontmatter除去・画像・[[内部リンク]]・#タグ対応）
  */
 export function renderMarkdown(content: string, existingTitlesLower: Set<string>): string {
+  const body = stripFolderFrontmatter(content);
   const placeholders: string[] = [];
   const hold = (snippet: string) => {
     const token = `@@FOLIO_HOLD_${placeholders.length}@@`;
@@ -95,9 +101,9 @@ export function renderMarkdown(content: string, existingTitlesLower: Set<string>
     return token;
   };
 
-  let prepared = content.replace(CODE_BLOCK_RE, (m) => hold(m));
+  let prepared = body.replace(CODE_BLOCK_RE, (m) => hold(m));
 
-  // 1. Obsidian形式の画像埋め込み: ![[img_xxx.webp]] / ![[images/foo.png|説明]]
+  // 1. Obsidian形式の画像埋め込み
   prepared = prepared.replace(IMAGE_EMBED_WIKI_RE, (_full, inner: string) => {
     const [rawTarget, rawCaption] = inner.split('|');
     const target = rawTarget.trim();
@@ -106,12 +112,12 @@ export function renderMarkdown(content: string, existingTitlesLower: Set<string>
     return hold(buildDriveImageFigure(target, caption));
   });
 
-  // 2. 標準Markdown形式のローカル/Drive相対画像: ![説明](images/img_xxx.webp)
+  // 2. 相対パス画像
   prepared = prepared.replace(IMAGE_MD_RELATIVE_RE, (_full, alt: string, path: string) => {
     return hold(buildDriveImageFigure(path, alt.trim()));
   });
 
-  // 3. [[タイトル]] または [[タイトル|表示名]] を内部リンクHTMLへ変換
+  // 3. [[タイトル]] 内部リンク
   prepared = prepared.replace(WIKI_LINK_RE, (_full, inner: string) => {
     const [rawTarget, rawAlias] = inner.split('|');
     const target = rawTarget.trim();
@@ -129,7 +135,7 @@ export function renderMarkdown(content: string, existingTitlesLower: Set<string>
     );
   });
 
-  // 4. URLを退避してからインライン #タグ をリンク化
+  // 4. URL退避 + インライン #タグ
   const urlHolders: string[] = [];
   prepared = prepared.replace(URL_RE, (u) => {
     const token = `@@FOLIO_URL_${urlHolders.length}@@`;
@@ -155,7 +161,8 @@ export function renderMarkdown(content: string, existingTitlesLower: Set<string>
 }
 
 function buildSnippet(content: string, terms: string[]): string {
-  const plain = content
+  const body = stripFolderFrontmatter(content);
+  const plain = body
     .replace(/```[\s\S]*?```/g, ' [コード] ')
     .replace(IMAGE_EMBED_WIKI_RE, ' [画像] ')
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, ' [画像] ')
@@ -188,7 +195,8 @@ function buildSnippet(content: string, terms: string[]): string {
 export function searchMemos(
   memos: Memo[],
   query: string,
-  activeTag: string | null
+  activeTag: string | null,
+  activeFolder: string | null
 ): MemoSearchResult[] {
   const terms = query
     .trim()
@@ -199,14 +207,19 @@ export function searchMemos(
   const results: MemoSearchResult[] = [];
 
   for (const memo of memos) {
-    const tags = extractTags(memo.content);
+    const folder = extractFolderFromContent(memo.content);
+    if (!memoMatchesFolder(folder, activeFolder)) {
+      continue;
+    }
 
+    const tags = extractTags(memo.content);
     if (activeTag && !tags.includes(activeTag)) {
       continue;
     }
 
+    const bodyLower = stripFolderFrontmatter(memo.content).toLowerCase();
     const titleLower = memo.title.toLowerCase();
-    const contentLower = memo.content.toLowerCase();
+    const folderLower = folder.toLowerCase();
     const tagsLower = tags.map((t) => `#${t.toLowerCase()}`).join(' ');
 
     if (terms.length > 0) {
@@ -215,10 +228,11 @@ export function searchMemos(
 
       for (const term of terms) {
         const inTitle = titleLower.includes(term);
+        const inFolder = folderLower.includes(term);
         const inTags = tagsLower.includes(term);
-        const inContent = contentLower.includes(term);
+        const inContent = bodyLower.includes(term);
 
-        if (!inTitle && !inTags && !inContent) {
+        if (!inTitle && !inFolder && !inTags && !inContent) {
           matchedAll = false;
           break;
         }
@@ -226,6 +240,7 @@ export function searchMemos(
         if (titleLower === term) score += 100;
         else if (titleLower.startsWith(term)) score += 60;
         else if (inTitle) score += 40;
+        if (inFolder) score += 30;
         if (inTags) score += 25;
         if (inContent) score += 10;
       }
@@ -234,6 +249,7 @@ export function searchMemos(
 
       results.push({
         memo,
+        folder,
         tags,
         snippet: buildSnippet(memo.content, terms),
         score,
@@ -241,6 +257,7 @@ export function searchMemos(
     } else {
       results.push({
         memo,
+        folder,
         tags,
         snippet: buildSnippet(memo.content, []),
         score: 0,

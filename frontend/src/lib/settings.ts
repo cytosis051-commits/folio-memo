@@ -2,6 +2,7 @@ import type { SyncSettings } from '../types/memo';
 
 const STORAGE_KEY = 'folio_memo_settings_v2';
 const LEGACY_STORAGE_KEY = 'folio_memo_settings_v1';
+const CUSTOM_FOLDERS_KEY = 'folio_custom_folders_v1';
 
 /** デフォルト保存先: 医学ノート フォルダ */
 export const DEFAULT_FOLDER_ID =
@@ -19,7 +20,6 @@ const DEFAULT_SETTINGS: SyncSettings = {
   folderName: DEFAULT_FOLDER_NAME,
   passcode: '',
   useLocalMode: !DEFAULT_GAS_URL,
-  theme: 'light',
 };
 
 /**
@@ -75,7 +75,6 @@ export function loadSettings(): SyncSettings {
             : 'Google Drive フォルダ',
       passcode,
       useLocalMode,
-      theme: parsed.theme === 'dark' ? 'dark' : 'light',
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -92,7 +91,6 @@ export function saveSettings(settings: SyncSettings): SyncSettings {
       (normalizedFolderId === DEFAULT_FOLDER_ID ? DEFAULT_FOLDER_NAME : 'Google Drive フォルダ'),
     passcode: settings.passcode,
     useLocalMode: settings.useLocalMode,
-    theme: settings.theme === 'dark' ? 'dark' : 'light',
   };
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
@@ -102,9 +100,25 @@ export function saveSettings(settings: SyncSettings): SyncSettings {
   return normalized;
 }
 
-/**
- * Google Drive同期（認証済み）が有効かどうか
- */
+export function loadCustomFolders(): string[] {
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_FOLDERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomFolders(folders: string[]): void {
+  try {
+    window.localStorage.setItem(CUSTOM_FOLDERS_KEY, JSON.stringify(folders));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function isGasConfigured(settings: SyncSettings): boolean {
   return Boolean(
     !settings.useLocalMode &&
@@ -114,10 +128,6 @@ export function isGasConfigured(settings: SyncSettings): boolean {
   );
 }
 
-/**
- * ログイン画面を表示すべき状態かどうか
- * （GAS URL が設定済みで、ローカルモードではなく、まだパスコード未入力の状態）
- */
 export function needsLogin(settings: SyncSettings): boolean {
   return Boolean(!settings.useLocalMode && settings.gasUrl.trim() && !settings.passcode.trim());
 }
