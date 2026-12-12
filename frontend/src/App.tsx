@@ -1,17 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Check,
   ChevronLeft,
-  Columns2,
-  Eye,
   FilePlus2,
-  PenLine,
   RefreshCw,
   Trash2,
-  AlertCircle,
 } from 'lucide-react';
 import type { Memo, SyncSettings, SyncState } from './types/memo';
-import { collectTagCounts, searchMemos } from './lib/markdown';
+import {
+  collectTagCounts,
+  searchMemos,
+  type NoteImageAttachment,
+} from './lib/notes';
 import { isGasConfigured, loadSettings, needsLogin, saveSettings } from './lib/settings';
 import { isAuthError } from './lib/gasApi';
 import { saveAndUploadImage } from './lib/images';
@@ -25,13 +26,10 @@ import {
 } from './lib/sync';
 import { sortMemosDesc } from './lib/db';
 import { Sidebar } from './components/Sidebar';
-import { EditorPane } from './components/EditorPane';
-import { PreviewPane } from './components/PreviewPane';
+import { NoteEditor } from './components/NoteEditor';
 import { SettingsModal } from './components/SettingsModal';
 import { LoginScreen } from './components/LoginScreen';
 
-type DesktopLayout = 'split' | 'edit' | 'preview';
-type MobileDetailMode = 'preview' | 'edit';
 type MobileView = 'list' | 'detail';
 
 interface ToastMessage {
@@ -50,9 +48,7 @@ export const App: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTag, setActiveTag] = useState<string | null>(null);
 
-  const [desktopLayout, setDesktopLayout] = useState<DesktopLayout>('split');
   const [mobileView, setMobileView] = useState<MobileView>('list');
-  const [mobileDetailMode, setMobileDetailMode] = useState<MobileDetailMode>('preview');
   const [isMobile, setIsMobile] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
   );
@@ -306,10 +302,10 @@ export const App: React.FC = () => {
   );
 
   const handleUploadImages = useCallback(
-    async (files: File[]): Promise<string[]> => {
+    async (files: File[]): Promise<NoteImageAttachment[]> => {
       if (files.length === 0) return [];
       setIsUploadingImage(true);
-      const snippets: string[] = [];
+      const uploadedList: NoteImageAttachment[] = [];
 
       try {
         for (const file of files) {
@@ -317,7 +313,10 @@ export const App: React.FC = () => {
             file,
             settingsRef.current
           );
-          snippets.push(`![${altText}](${stored.path})`);
+          uploadedList.push({
+            path: stored.path,
+            alt: altText,
+          });
           if (uploadedToDrive) {
             setSyncState((prev) => ({
               ...prev,
@@ -331,11 +330,11 @@ export const App: React.FC = () => {
         const driveActive = isGasConfigured(settingsRef.current);
         showToast(
           driveActive
-            ? `画像を ${files.length} 件 Google Drive (images/) に保存しました`
-            : `画像を ${files.length} 件 ローカルキャッシュへ挿入しました`
+            ? `写真を ${files.length} 件 Google Drive に保存しました`
+            : `写真を ${files.length} 件 追加しました`
         );
       } catch (err) {
-        const msg = err instanceof Error ? err.message : '画像の保存に失敗しました';
+        const msg = err instanceof Error ? err.message : '写真の保存に失敗しました';
         if (isAuthError(err)) {
           handleAuthFailure(msg);
           return [];
@@ -345,7 +344,7 @@ export const App: React.FC = () => {
         setIsUploadingImage(false);
       }
 
-      return snippets;
+      return uploadedList;
     },
     [handleAuthFailure, showToast]
   );
@@ -466,31 +465,15 @@ export const App: React.FC = () => {
     setMemos((prev) => sortMemosDesc([newMemo, ...prev]));
     setSelectedMemoId(newMemo.id);
     setMobileView('detail');
-    setMobileDetailMode('edit');
-
-    if (desktopLayout === 'preview') {
-      setDesktopLayout('split');
-    }
-  }, [desktopLayout, flushPendingLocalSave]);
+  }, [flushPendingLocalSave]);
 
   const handleSelectMemo = useCallback(
     (id: string) => {
       flushPendingLocalSave();
       setSelectedMemoId(id);
       setMobileView('detail');
-      setMobileDetailMode('preview');
     },
     [flushPendingLocalSave]
-  );
-
-  const handleSelectTagFromPreview = useCallback(
-    (tag: string) => {
-      setActiveTag((prev) => (prev === tag ? null : tag));
-      if (isMobile) {
-        setMobileView('list');
-      }
-    },
-    [isMobile]
   );
 
   // 即時削除（ゴミ箱ボタン・一覧でのメモ長押し共通）
@@ -601,13 +584,6 @@ export const App: React.FC = () => {
     );
   }
 
-  const showEditor = isMobile
-    ? mobileDetailMode === 'edit'
-    : desktopLayout === 'split' || desktopLayout === 'edit';
-  const showPreview = isMobile
-    ? mobileDetailMode === 'preview'
-    : desktopLayout === 'split' || desktopLayout === 'preview';
-
   const shellClass = `app-shell ${
     mobileView === 'detail' ? 'app-shell--mobile-detail' : 'app-shell--mobile-list'
   }`;
@@ -635,7 +611,7 @@ export const App: React.FC = () => {
         onLogout={handleLogout}
       />
 
-      <main className="workspace" aria-label="メモ編集とプレビュー">
+      <main className="workspace" aria-label="メモ">
         {!isLoaded ? (
           <div className="empty-workspace">
             <p>メモを読み込んでいます...</p>
@@ -644,10 +620,7 @@ export const App: React.FC = () => {
           <div className="empty-workspace">
             <FilePlus2 size={36} strokeWidth={1.5} />
             <h2>メモを選択または作成</h2>
-            <p>
-              左の一覧からメモを選ぶか、新しいMarkdownメモを作成してください。
-              図や写真もそのまま貼り付けて保存できます。
-            </p>
+            <p>左の一覧からメモを選ぶか、新しいメモを作成してください。</p>
             <button
               type="button"
               className="btn-primary"
@@ -668,105 +641,11 @@ export const App: React.FC = () => {
                   aria-label="メモ一覧に戻る"
                 >
                   <ChevronLeft size={20} />
-                  一覧
+                  メモ
                 </button>
-
-                <input
-                  id="memo-title-input"
-                  type="text"
-                  className="title-input desktop-title-input"
-                  value={activeMemo.title}
-                  onChange={(e) => handleUpdateActiveMemo({ title: e.target.value })}
-                  placeholder="メモのタイトルを入力..."
-                  aria-label="メモタイトル"
-                />
               </div>
 
               <div className="workspace-topbar-right">
-                {/* iPhone幅: 「閲覧 / 編集」切替トグル */}
-                <div
-                  className="segmented mobile-mode-toggle"
-                  role="tablist"
-                  aria-label="表示モード切替"
-                >
-                  <button
-                    id="mobile-mode-preview"
-                    type="button"
-                    role="tab"
-                    aria-selected={mobileDetailMode === 'preview'}
-                    className={`segmented-btn ${
-                      mobileDetailMode === 'preview' ? 'segmented-btn--active' : ''
-                    }`}
-                    onClick={() => setMobileDetailMode('preview')}
-                  >
-                    <Eye size={14} />
-                    閲覧
-                  </button>
-                  <button
-                    id="mobile-mode-edit"
-                    type="button"
-                    role="tab"
-                    aria-selected={mobileDetailMode === 'edit'}
-                    className={`segmented-btn ${
-                      mobileDetailMode === 'edit' ? 'segmented-btn--active' : ''
-                    }`}
-                    onClick={() => setMobileDetailMode('edit')}
-                  >
-                    <PenLine size={14} />
-                    編集
-                  </button>
-                </div>
-
-                {/* PC幅: 「分割 / 編集 / 閲覧」切替 */}
-                <div
-                  className="segmented desktop-split-toggle"
-                  role="tablist"
-                  aria-label="レイアウト切替"
-                >
-                  <button
-                    id="layout-split-btn"
-                    type="button"
-                    role="tab"
-                    aria-selected={desktopLayout === 'split'}
-                    className={`segmented-btn ${
-                      desktopLayout === 'split' ? 'segmented-btn--active' : ''
-                    }`}
-                    onClick={() => setDesktopLayout('split')}
-                    title="左右分割表示"
-                  >
-                    <Columns2 size={14} />
-                    分割
-                  </button>
-                  <button
-                    id="layout-edit-btn"
-                    type="button"
-                    role="tab"
-                    aria-selected={desktopLayout === 'edit'}
-                    className={`segmented-btn ${
-                      desktopLayout === 'edit' ? 'segmented-btn--active' : ''
-                    }`}
-                    onClick={() => setDesktopLayout('edit')}
-                    title="編集のみ"
-                  >
-                    <PenLine size={14} />
-                    編集
-                  </button>
-                  <button
-                    id="layout-preview-btn"
-                    type="button"
-                    role="tab"
-                    aria-selected={desktopLayout === 'preview'}
-                    className={`segmented-btn ${
-                      desktopLayout === 'preview' ? 'segmented-btn--active' : ''
-                    }`}
-                    onClick={() => setDesktopLayout('preview')}
-                    title="プレビューのみ"
-                  >
-                    <Eye size={14} />
-                    閲覧
-                  </button>
-                </div>
-
                 <span className={syncBadge.className} title={syncBadge.text}>
                   {syncState.status === 'syncing' ? (
                     <RefreshCw size={12} className="spin" />
@@ -778,7 +657,6 @@ export const App: React.FC = () => {
                   <span className="sync-pill-text">{syncBadge.text}</span>
                 </span>
 
-                {/* ゴミ箱1タップで即時削除 */}
                 <button
                   id="delete-memo-btn"
                   type="button"
@@ -792,27 +670,14 @@ export const App: React.FC = () => {
               </div>
             </header>
 
-            <div className="panes">
-              {showEditor && (
-                <EditorPane
-                  title={activeMemo.title}
-                  content={activeMemo.content}
-                  withDivider={!isMobile && desktopLayout === 'split'}
-                  isUploadingImage={isUploadingImage}
-                  onTitleChange={(nextTitle) => handleUpdateActiveMemo({ title: nextTitle })}
-                  onContentChange={(nextContent) => handleUpdateActiveMemo({ content: nextContent })}
-                  onUploadImages={handleUploadImages}
-                />
-              )}
-
-              {showPreview && (
-                <PreviewPane
-                  memo={activeMemo}
-                  settings={settings}
-                  onSelectTag={handleSelectTagFromPreview}
-                />
-              )}
-            </div>
+            <NoteEditor
+              memo={activeMemo}
+              settings={settings}
+              isUploadingImage={isUploadingImage}
+              onTitleChange={(nextTitle) => handleUpdateActiveMemo({ title: nextTitle })}
+              onContentChange={(nextContent) => handleUpdateActiveMemo({ content: nextContent })}
+              onUploadImages={handleUploadImages}
+            />
           </>
         )}
       </main>

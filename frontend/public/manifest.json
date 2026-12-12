@@ -1,7 +1,7 @@
 {
-  "name": "Folio — Google Drive Markdownメモ",
+  "name": "Folio — Google Drive メモ",
   "short_name": "Folio",
-  "description": "Google Drive保存型のシンプルな軽量Markdownメモアプリ",
+  "description": "Google Drive保存型のシンプルなメモアプリ",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
