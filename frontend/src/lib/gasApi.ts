@@ -48,7 +48,10 @@ export class GasApiError extends Error {
 }
 
 export function isAuthError(err: unknown): boolean {
-  return err instanceof GasApiError && (err.code === 'UNAUTHORIZED' || err.code === 'AUTH_NOT_CONFIGURED');
+  return (
+    err instanceof GasApiError &&
+    (err.code === 'UNAUTHORIZED' || err.code === 'AUTH_NOT_CONFIGURED')
+  );
 }
 
 export interface GasCredentials {
@@ -58,35 +61,72 @@ export interface GasCredentials {
 }
 
 /**
+ * GAS WebアプリURLを正規化する（複数Googleアカウント時の /u/0/ 等を除去）
+ */
+export function normalizeGasUrl(rawUrl: string): string {
+  return rawUrl
+    .trim()
+    .replace(/\/macros\/u\/\d+\/s\//, '/macros/s/');
+}
+
+/**
+ * POST失敗時に匿名GET疎通を診断し、原因に応じた分かりやすい日本語エラーを返す
+ */
+async function diagnoseConnectionFailure(url: string, originalErr: unknown): Promise<string> {
+  const errMsg = originalErr instanceof Error ? originalErr.message : String(originalErr);
+
+  if (!/\/macros\/s\/[^/]+\/exec(?:\?.*)?$/i.test(url)) {
+    return `GAS URLの形式が正しくありません。末尾が「/exec」のウェブアプリURL（https://script.google.com/macros/s/.../exec）を貼り付けてください。（詳細: ${errMsg}）`;
+  }
+
+  try {
+    const probe = await fetch(url, {
+      method: 'GET',
+      mode: 'cors',
+      credentials: 'omit',
+      redirect: 'follow',
+    });
+
+    if (probe.ok) {
+      const text = await probe.text();
+      if (text.includes('"ok":true')) {
+        return `GET接続は成功しましたが、POST通信のみ失敗しました（${errMsg}）。GASエディタで最新の Code.gs を保存し、「デプロイを管理 → 鉛筆アイコン → バージョン：新バージョン → デプロイ」をお試しください。`;
+      }
+    }
+  } catch {
+    return `GASへの匿名アクセスがブロックされました（${errMsg}）。GASの「デプロイを管理 → 鉛筆アイコン」で、アクセスできるユーザーが「全員」（※「Googleアカウントを持つ全員」ではなく「全員」）になっているか確認し、再度デプロイしてください。`;
+  }
+
+  return `GASへの通信に失敗しました。URL・ネットワーク接続・Webアプリ公開設定（「全員」）を確認してください（${errMsg}）。`;
+}
+
+/**
  * GAS Webアプリへ POST リクエストを送信する。
- * CORSプリフライト (OPTIONS) を発生させないため、Content-Type は必ず
- * `text/plain;charset=utf-8` として JSON 文字列を送信する。
+ * CORSプリフライト (OPTIONS) を完全に回避するため、string body の単純リクエスト
+ * （ブラウザが自動で Content-Type: text/plain;charset=UTF-8 を付与）として送信する。
  */
 async function postToGas<T extends GasBaseResponse>(
   creds: GasCredentials,
   payload: Record<string, unknown>
 ): Promise<T> {
+  const url = normalizeGasUrl(creds.gasUrl);
+
   let response: Response;
   try {
-    response = await fetch(creds.gasUrl, {
+    response = await fetch(url, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain;charset=utf-8',
-      },
+      mode: 'cors',
+      credentials: 'omit',
+      redirect: 'follow',
       body: JSON.stringify({
         ...payload,
         folderId: creds.folderId,
         passcode: creds.passcode,
       }),
-      redirect: 'follow',
     });
   } catch (err) {
-    throw new GasApiError(
-      `GASへの通信に失敗しました。URL・ネットワーク接続・Webアプリ公開設定を確認してください (${
-        err instanceof Error ? err.message : String(err)
-      })`,
-      'NETWORK_ERROR'
-    );
+    const detailedMessage = await diagnoseConnectionFailure(url, err);
+    throw new GasApiError(detailedMessage, 'NETWORK_ERROR');
   }
 
   if (!response.ok) {
