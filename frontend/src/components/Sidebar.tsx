@@ -1,13 +1,7 @@
 import React, { useRef, useState } from 'react';
 import {
-  ChevronDown,
-  ChevronRight,
   Cloud,
-  Folder,
-  FolderOpen,
-  FolderPlus,
   HardDrive,
-  Layers,
   Lock,
   Plus,
   RefreshCw,
@@ -15,8 +9,7 @@ import {
   Settings,
   X,
 } from 'lucide-react';
-import type { FolderTreeNode, Memo, MemoSearchResult, SyncState } from '../types/memo';
-import { normalizeFolderPath, UNFILED_FOLDER_KEY } from '../lib/folders';
+import type { Memo, MemoSearchResult, SyncState } from '../types/memo';
 
 interface SidebarProps {
   results: MemoSearchResult[];
@@ -24,9 +17,6 @@ interface SidebarProps {
   selectedMemoId: string | null;
   searchQuery: string;
   activeTag: string | null;
-  activeFolder: string | null;
-  folderTree: FolderTreeNode[];
-  unfiledCount: number;
   tagCounts: Array<{ tag: string; count: number }>;
   isGasEnabled: boolean;
   folderName: string;
@@ -34,10 +24,8 @@ interface SidebarProps {
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   onSearchChange: (value: string) => void;
   onSelectTag: (tag: string | null) => void;
-  onSelectFolder: (folder: string | null) => void;
-  onAddCustomFolder: (folderPath: string) => void;
   onSelectMemo: (id: string) => void;
-  onCreateMemo: (folderPath?: string) => void;
+  onCreateMemo: () => void;
   onDeleteMemo: (memo: Memo) => void;
   onManualSync: () => void;
   onOpenSettings: () => void;
@@ -92,9 +80,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   selectedMemoId,
   searchQuery,
   activeTag,
-  activeFolder,
-  folderTree,
-  unfiledCount,
   tagCounts,
   isGasEnabled,
   folderName,
@@ -102,8 +87,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   searchInputRef,
   onSearchChange,
   onSelectTag,
-  onSelectFolder,
-  onAddCustomFolder,
   onSelectMemo,
   onCreateMemo,
   onDeleteMemo,
@@ -113,11 +96,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const isSyncing = syncState.status === 'syncing';
   const hasError = syncState.status === 'error';
-
-  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
-  const [isFolderSectionOpen, setIsFolderSectionOpen] = useState(true);
-  const [isAddingFolder, setIsAddingFolder] = useState(false);
-  const [newFolderInput, setNewFolderInput] = useState('');
 
   // メモ長押し削除の状態管理
   const [pressingMemoId, setPressingMemoId] = useState<string | null>(null);
@@ -135,7 +113,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const handleMemoPointerDown = (e: React.PointerEvent<HTMLButtonElement>, memo: Memo) => {
-    // マウス右クリック等は除外
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
     cancelLongPress();
@@ -170,89 +147,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       return;
     }
     onSelectMemo(memoId);
-  };
-
-  const toggleFolderExpand = (path: string) => {
-    setCollapsedFolders((prev) => {
-      const next = new Set(prev);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
-      return next;
-    });
-  };
-
-  const handleCreateFolderSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const normalized = normalizeFolderPath(newFolderInput);
-    if (!normalized) return;
-    onAddCustomFolder(normalized);
-    onSelectFolder(normalized);
-    setNewFolderInput('');
-    setIsAddingFolder(false);
-    setIsFolderSectionOpen(true);
-  };
-
-  const renderFolderNodes = (nodes: FolderTreeNode[]): React.ReactNode => {
-    return nodes.map((node) => {
-      const hasChildren = node.children.length > 0;
-      const isExpanded = !collapsedFolders.has(node.path);
-      const isActive = activeFolder === node.path;
-
-      return (
-        <React.Fragment key={node.path}>
-          <div
-            className={`folder-row ${isActive ? 'folder-row--active' : ''}`}
-            style={{ paddingLeft: `${10 + node.depth * 14}px` }}
-            data-folder-path={node.path}
-          >
-            {hasChildren ? (
-              <button
-                type="button"
-                className="folder-chevron-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleFolderExpand(node.path);
-                }}
-                aria-label={isExpanded ? '折りたたむ' : '展開する'}
-              >
-                {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-              </button>
-            ) : (
-              <span className="folder-chevron-spacer" aria-hidden="true" />
-            )}
-
-            <button
-              type="button"
-              className="folder-select-btn"
-              onClick={() => onSelectFolder(isActive ? null : node.path)}
-            >
-              {isActive || (hasChildren && isExpanded) ? (
-                <FolderOpen size={14} className="folder-row-icon" />
-              ) : (
-                <Folder size={14} className="folder-row-icon" />
-              )}
-              <span className="folder-row-name">{node.name}</span>
-              <span className="folder-row-count">{node.totalCount}</span>
-            </button>
-
-            <button
-              type="button"
-              className="folder-quick-add-btn"
-              onClick={(e) => {
-                e.stopPropagation();
-                onCreateMemo(node.path);
-              }}
-              title={`「${node.path}」に新規メモを作成`}
-              aria-label={`${node.path}に新規メモを作成`}
-            >
-              <Plus size={13} />
-            </button>
-          </div>
-
-          {hasChildren && isExpanded && renderFolderNodes(node.children)}
-        </React.Fragment>
-      );
-    });
   };
 
   return (
@@ -339,7 +233,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="search-input"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="タイトル・本文・階層・#タグを検索..."
+            placeholder="タイトル・本文・#タグを即座に検索..."
             aria-label="メモを全文検索"
             autoComplete="off"
             autoCorrect="off"
@@ -395,99 +289,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       )}
 
-      {/* 階層フォルダツリー */}
-      <div className="folder-section" role="region" aria-label="階層フォルダ">
-        <div className="folder-section-header">
-          <button
-            type="button"
-            className="folder-section-toggle"
-            onClick={() => setIsFolderSectionOpen((v) => !v)}
-          >
-            {isFolderSectionOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-            <Layers size={13} />
-            <span>階層フォルダ</span>
-          </button>
-          <button
-            id="add-folder-btn"
-            type="button"
-            className="folder-add-trigger"
-            onClick={() => {
-              setIsFolderSectionOpen(true);
-              setIsAddingFolder((v) => !v);
-            }}
-            title="新しい階層フォルダを作成（例: 循環器/心電図）"
-          >
-            <FolderPlus size={13} />
-            追加
-          </button>
-        </div>
-
-        {isAddingFolder && (
-          <form className="folder-add-form" onSubmit={handleCreateFolderSubmit}>
-            <input
-              id="new-folder-input"
-              type="text"
-              className="folder-add-input"
-              value={newFolderInput}
-              onChange={(e) => setNewFolderInput(e.target.value)}
-              placeholder="例: 循環器/心電図"
-              autoFocus
-            />
-            <button id="confirm-add-folder-btn" type="submit" className="folder-add-submit">
-              作成
-            </button>
-          </form>
-        )}
-
-        {isFolderSectionOpen && (
-          <div className="folder-tree">
-            <div
-              className={`folder-row ${activeFolder === null ? 'folder-row--active' : ''}`}
-              style={{ paddingLeft: '10px' }}
-            >
-              <span className="folder-chevron-spacer" aria-hidden="true" />
-              <button
-                type="button"
-                className="folder-select-btn"
-                onClick={() => onSelectFolder(null)}
-              >
-                <Layers size={14} className="folder-row-icon" />
-                <span className="folder-row-name">すべてのメモ</span>
-                <span className="folder-row-count">{totalCount}</span>
-              </button>
-            </div>
-
-            {renderFolderNodes(folderTree)}
-
-            {unfiledCount > 0 && folderTree.length > 0 && (
-              <div
-                className={`folder-row ${
-                  activeFolder === UNFILED_FOLDER_KEY ? 'folder-row--active' : ''
-                }`}
-                style={{ paddingLeft: '10px' }}
-              >
-                <span className="folder-chevron-spacer" aria-hidden="true" />
-                <button
-                  type="button"
-                  className="folder-select-btn"
-                  onClick={() =>
-                    onSelectFolder(activeFolder === UNFILED_FOLDER_KEY ? null : UNFILED_FOLDER_KEY)
-                  }
-                >
-                  <Folder size={14} className="folder-row-icon" />
-                  <span className="folder-row-name">未分類</span>
-                  <span className="folder-row-count">{unfiledCount}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
       {/* 件数表示＋新規作成 */}
       <div className="list-meta-bar">
         <span className="list-count">
-          {searchQuery || activeTag || activeFolder
+          {searchQuery || activeTag
             ? `${results.length} / ${totalCount} 件`
             : `${totalCount} 件のメモ（長押しで削除）`}
         </span>
@@ -495,7 +300,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id="new-memo-btn"
           type="button"
           className="new-memo-btn desktop-new-btn"
-          onClick={() => onCreateMemo()}
+          onClick={onCreateMemo}
         >
           <Plus size={15} />
           新規メモ
@@ -507,18 +312,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {results.length === 0 ? (
           <div className="empty-list-state">
             <p>
-              {searchQuery || activeTag || activeFolder
+              {searchQuery || activeTag
                 ? '条件に一致するメモが見つかりませんでした。'
                 : 'メモがまだありません。最初のメモを作成しましょう。'}
             </p>
-            {(searchQuery || activeTag || activeFolder) && (
+            {(searchQuery || activeTag) && (
               <button
                 type="button"
                 className="btn-secondary"
                 onClick={() => {
                   onSearchChange('');
                   onSelectTag(null);
-                  onSelectFolder(null);
                 }}
               >
                 絞り込みをリセット
@@ -526,7 +330,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </div>
         ) : (
-          results.map(({ memo, folder, tags, snippet }) => {
+          results.map(({ memo, tags, snippet }) => {
             const isSelected = memo.id === selectedMemoId;
             const isPressing = pressingMemoId === memo.id;
 
@@ -563,13 +367,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </span>
                 </div>
 
-                {folder && (
-                  <span className="memo-item-folder">
-                    <Folder size={11} />
-                    {folder}
-                  </span>
-                )}
-
                 <span className="memo-item-snippet">{highlightText(snippet, searchQuery)}</span>
 
                 {tags.length > 0 && (
@@ -594,7 +391,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         id="mobile-new-memo-fab"
         type="button"
         className="mobile-fab"
-        onClick={() => onCreateMemo()}
+        onClick={onCreateMemo}
         aria-label="新規メモを作成"
       >
         <Plus size={20} />

@@ -11,27 +11,8 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import type { Memo, SyncSettings, SyncState } from './types/memo';
-import {
-  collectTagCounts,
-  findBacklinks,
-  searchMemos,
-} from './lib/markdown';
-import {
-  applyFolderToContent,
-  buildFolderTree,
-  extractFolderFromContent,
-  normalizeFolderPath,
-  stripFolderFrontmatter,
-  UNFILED_FOLDER_KEY,
-} from './lib/folders';
-import {
-  isGasConfigured,
-  loadCustomFolders,
-  loadSettings,
-  needsLogin,
-  saveCustomFolders,
-  saveSettings,
-} from './lib/settings';
+import { collectTagCounts, searchMemos } from './lib/markdown';
+import { isGasConfigured, loadSettings, needsLogin, saveSettings } from './lib/settings';
 import { isAuthError } from './lib/gasApi';
 import { saveAndUploadImage } from './lib/images';
 import {
@@ -44,7 +25,7 @@ import {
 } from './lib/sync';
 import { sortMemosDesc } from './lib/db';
 import { Sidebar } from './components/Sidebar';
-import { EditorPane, type WikiLinkCandidate } from './components/EditorPane';
+import { EditorPane } from './components/EditorPane';
 import { PreviewPane } from './components/PreviewPane';
 import { SettingsModal } from './components/SettingsModal';
 import { LoginScreen } from './components/LoginScreen';
@@ -61,7 +42,6 @@ interface ToastMessage {
 
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<SyncSettings>(() => loadSettings());
-  const [customFolders, setCustomFolders] = useState<string[]>(() => loadCustomFolders());
   const [loginError, setLoginError] = useState<string | null>(null);
   const [memos, setMemos] = useState<Memo[]>([]);
   const [selectedMemoId, setSelectedMemoId] = useState<string | null>(null);
@@ -69,7 +49,6 @@ export const App: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTag, setActiveTag] = useState<string | null>(null);
-  const [activeFolder, setActiveFolder] = useState<string | null>(null);
 
   const [desktopLayout, setDesktopLayout] = useState<DesktopLayout>('split');
   const [mobileView, setMobileView] = useState<MobileView>('list');
@@ -415,64 +394,17 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isMobile, isSettingsOpen, pushMemoToDrive, selectedMemoId, showLoginScreen, showToast]);
 
-  // 階層フォルダ・検索・タグ・リンク候補の派生データ
-  const { tree: folderTree, allFolderPaths, unfiledCount } = useMemo(
-    () => buildFolderTree(memos, customFolders),
-    [memos, customFolders]
-  );
-
   const searchResults = useMemo(
-    () => searchMemos(memos, searchQuery, activeTag, activeFolder),
-    [memos, searchQuery, activeTag, activeFolder]
+    () => searchMemos(memos, searchQuery, activeTag),
+    [memos, searchQuery, activeTag]
   );
 
   const tagCounts = useMemo(() => collectTagCounts(memos), [memos]);
-
-  const existingTitlesLower = useMemo(
-    () => new Set(memos.map((m) => m.title.trim().toLowerCase()).filter(Boolean)),
-    [memos]
-  );
-
-  const linkCandidates = useMemo<WikiLinkCandidate[]>(
-    () =>
-      memos.map((m) => ({
-        id: m.id,
-        title: m.title,
-        folder: extractFolderFromContent(m.content),
-      })),
-    [memos]
-  );
 
   const activeMemo = useMemo(
     () => memos.find((m) => m.id === selectedMemoId) ?? null,
     [memos, selectedMemoId]
   );
-
-  const activeMemoFolder = useMemo(
-    () => (activeMemo ? extractFolderFromContent(activeMemo.content) : ''),
-    [activeMemo]
-  );
-
-  const activeMemoBody = useMemo(
-    () => (activeMemo ? stripFolderFrontmatter(activeMemo.content) : ''),
-    [activeMemo]
-  );
-
-  const backlinks = useMemo(
-    () => (activeMemo ? findBacklinks(memos, activeMemo) : []),
-    [memos, activeMemo]
-  );
-
-  const handleAddCustomFolder = useCallback((rawPath: string) => {
-    const normalized = normalizeFolderPath(rawPath);
-    if (!normalized) return;
-    setCustomFolders((prev) => {
-      if (prev.includes(normalized)) return prev;
-      const next = [...prev, normalized].sort((a, b) => a.localeCompare(b, 'ja'));
-      saveCustomFolders(next);
-      return next;
-    });
-  }, []);
 
   const handleUpdateActiveMemo = useCallback(
     (patch: Partial<Pick<Memo, 'title' | 'content'>>) => {
@@ -518,65 +450,28 @@ export const App: React.FC = () => {
     [pushMemoToDrive, selectedMemoId]
   );
 
-  const handleActiveBodyChange = useCallback(
-    (nextBody: string) => {
-      const nextContent = applyFolderToContent(nextBody, activeMemoFolder);
-      handleUpdateActiveMemo({ content: nextContent });
-    },
-    [activeMemoFolder, handleUpdateActiveMemo]
-  );
+  const handleCreateMemo = useCallback(async () => {
+    flushPendingLocalSave();
+    const nowIso = new Date().toISOString();
+    const newMemo: Memo = {
+      id: createLocalMemoId(),
+      isRemote: false,
+      title: '',
+      content: '',
+      updatedAt: nowIso,
+      dirty: true,
+    };
 
-  const handleActiveFolderChange = useCallback(
-    (nextFolderRaw: string) => {
-      if (!activeMemo) return;
-      const normalized = normalizeFolderPath(nextFolderRaw);
-      if (normalized) {
-        handleAddCustomFolder(normalized);
-      }
-      const nextContent = applyFolderToContent(activeMemo.content, normalized);
-      handleUpdateActiveMemo({ content: nextContent });
-      showToast(normalized ? `階層を「${normalized}」へ移動しました` : '未分類へ移動しました');
-    },
-    [activeMemo, handleAddCustomFolder, handleUpdateActiveMemo, showToast]
-  );
+    await saveMemoLocally(newMemo);
+    setMemos((prev) => sortMemosDesc([newMemo, ...prev]));
+    setSelectedMemoId(newMemo.id);
+    setMobileView('detail');
+    setMobileDetailMode('edit');
 
-  const handleCreateMemo = useCallback(
-    async (initialTitle = '', initialBody = '', explicitFolder?: string) => {
-      flushPendingLocalSave();
-      const targetFolder =
-        explicitFolder !== undefined
-          ? normalizeFolderPath(explicitFolder)
-          : activeFolder && activeFolder !== UNFILED_FOLDER_KEY
-            ? activeFolder
-            : '';
-
-      const initialContent = applyFolderToContent(initialBody, targetFolder);
-      const nowIso = new Date().toISOString();
-      const newMemo: Memo = {
-        id: createLocalMemoId(),
-        isRemote: false,
-        title: initialTitle,
-        content: initialContent,
-        updatedAt: nowIso,
-        dirty: true,
-      };
-
-      await saveMemoLocally(newMemo);
-      setMemos((prev) => sortMemosDesc([newMemo, ...prev]));
-      setSelectedMemoId(newMemo.id);
-      setMobileView('detail');
-      setMobileDetailMode('edit');
-
-      if (desktopLayout === 'preview') {
-        setDesktopLayout('split');
-      }
-
-      if (isGasConfigured(settingsRef.current) && initialTitle.trim()) {
-        void pushMemoToDrive(newMemo);
-      }
-    },
-    [activeFolder, desktopLayout, flushPendingLocalSave, pushMemoToDrive]
-  );
+    if (desktopLayout === 'preview') {
+      setDesktopLayout('split');
+    }
+  }, [desktopLayout, flushPendingLocalSave]);
 
   const handleSelectMemo = useCallback(
     (id: string) => {
@@ -588,42 +483,9 @@ export const App: React.FC = () => {
     [flushPendingLocalSave]
   );
 
-  const handleNavigateWikiLink = useCallback(
-    async (targetTitle: string) => {
-      flushPendingLocalSave();
-      const clean = targetTitle.trim();
-      if (!clean) return;
-
-      const existing = memosRef.current.find(
-        (m) => m.title.trim().toLowerCase() === clean.toLowerCase()
-      );
-
-      if (existing) {
-        setSelectedMemoId(existing.id);
-        setMobileView('detail');
-        setMobileDetailMode('preview');
-        return;
-      }
-
-      await handleCreateMemo(clean, `# ${clean}\n\n`, activeMemoFolder);
-      showToast(`「${clean}」を新規作成しました`);
-    },
-    [activeMemoFolder, flushPendingLocalSave, handleCreateMemo, showToast]
-  );
-
   const handleSelectTagFromPreview = useCallback(
     (tag: string) => {
       setActiveTag((prev) => (prev === tag ? null : tag));
-      if (isMobile) {
-        setMobileView('list');
-      }
-    },
-    [isMobile]
-  );
-
-  const handleSelectFolderFromPreview = useCallback(
-    (folder: string) => {
-      setActiveFolder(folder);
       if (isMobile) {
         setMobileView('list');
       }
@@ -758,9 +620,6 @@ export const App: React.FC = () => {
         selectedMemoId={selectedMemoId}
         searchQuery={searchQuery}
         activeTag={activeTag}
-        activeFolder={activeFolder}
-        folderTree={folderTree}
-        unfiledCount={unfiledCount}
         tagCounts={tagCounts}
         isGasEnabled={gasEnabled}
         folderName={settings.folderName}
@@ -768,10 +627,8 @@ export const App: React.FC = () => {
         searchInputRef={searchInputRef}
         onSearchChange={setSearchQuery}
         onSelectTag={setActiveTag}
-        onSelectFolder={setActiveFolder}
-        onAddCustomFolder={handleAddCustomFolder}
         onSelectMemo={handleSelectMemo}
-        onCreateMemo={(folderPath) => void handleCreateMemo('', '', folderPath)}
+        onCreateMemo={() => void handleCreateMemo()}
         onDeleteMemo={(memo) => void handleDeleteMemo(memo)}
         onManualSync={() => runFullSync(settings, false)}
         onOpenSettings={() => setIsSettingsOpen(true)}
@@ -789,12 +646,12 @@ export const App: React.FC = () => {
             <h2>メモを選択または作成</h2>
             <p>
               左の一覧からメモを選ぶか、新しいMarkdownメモを作成してください。
-              <code>[[</code> と入力すると既存メモへのリンク候補が表示されます。
+              図や写真もそのまま貼り付けて保存できます。
             </p>
             <button
               type="button"
               className="btn-primary"
-              onClick={() => void handleCreateMemo('', '')}
+              onClick={() => void handleCreateMemo()}
             >
               新しいメモを作成
             </button>
@@ -938,17 +795,12 @@ export const App: React.FC = () => {
             <div className="panes">
               {showEditor && (
                 <EditorPane
-                  memoId={activeMemo.id}
                   title={activeMemo.title}
-                  body={activeMemoBody}
-                  folder={activeMemoFolder}
-                  allFolderPaths={allFolderPaths}
-                  linkCandidates={linkCandidates}
+                  content={activeMemo.content}
                   withDivider={!isMobile && desktopLayout === 'split'}
                   isUploadingImage={isUploadingImage}
                   onTitleChange={(nextTitle) => handleUpdateActiveMemo({ title: nextTitle })}
-                  onBodyChange={handleActiveBodyChange}
-                  onFolderChange={handleActiveFolderChange}
+                  onContentChange={(nextContent) => handleUpdateActiveMemo({ content: nextContent })}
                   onUploadImages={handleUploadImages}
                 />
               )}
@@ -957,12 +809,7 @@ export const App: React.FC = () => {
                 <PreviewPane
                   memo={activeMemo}
                   settings={settings}
-                  existingTitlesLower={existingTitlesLower}
-                  backlinks={backlinks}
-                  onNavigateWikiLink={handleNavigateWikiLink}
                   onSelectTag={handleSelectTagFromPreview}
-                  onSelectFolder={handleSelectFolderFromPreview}
-                  onSelectBacklink={handleSelectMemo}
                 />
               )}
             </div>

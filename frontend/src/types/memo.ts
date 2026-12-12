@@ -5,7 +5,7 @@ export interface Memo {
   isRemote: boolean;
   /** メモタイトル（Drive上のファイル名は `<title>.md`） */
   title: string;
-  /** Markdown本文（階層指定時は先頭に YAML frontmatter `folder: ...` を保持） */
+  /** Markdown本文 */
   content: string;
   /** 最終更新日時（ISO 8601） */
   updatedAt: string;
@@ -69,17 +69,7 @@ export interface RemoteImagePayloadDTO extends RemoteImageMetaDTO {
 
 export interface MemoSearchResult {
   memo: Memo;
-  folder: string;
   tags: string[];
   snippet: string;
   score: number;
-}
-
-export interface FolderTreeNode {
-  name: string;
-  path: string;
-  depth: number;
-  directCount: number;
-  totalCount: number;
-  children: FolderTreeNode[];
 }

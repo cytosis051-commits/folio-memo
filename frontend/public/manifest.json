@@ -1,7 +1,7 @@
 {
   "name": "Folio — Google Drive Markdownメモ",
   "short_name": "Folio",
-  "description": "Obsidianのように使える、Google Drive保存型の軽量Markdownメモアプリ",
+  "description": "Google Drive保存型のシンプルな軽量Markdownメモアプリ",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

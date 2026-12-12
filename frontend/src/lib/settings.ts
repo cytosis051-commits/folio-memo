@@ -2,7 +2,6 @@ import type { SyncSettings } from '../types/memo';
 
 const STORAGE_KEY = 'folio_memo_settings_v2';
 const LEGACY_STORAGE_KEY = 'folio_memo_settings_v1';
-const CUSTOM_FOLDERS_KEY = 'folio_custom_folders_v1';
 
 /** デフォルト保存先: 医学ノート フォルダ */
 export const DEFAULT_FOLDER_ID =
@@ -98,25 +97,6 @@ export function saveSettings(settings: SyncSettings): SyncSettings {
     // ストレージ制限時はメモリ上のみ反映
   }
   return normalized;
-}
-
-export function loadCustomFolders(): string[] {
-  try {
-    const raw = window.localStorage.getItem(CUSTOM_FOLDERS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveCustomFolders(folders: string[]): void {
-  try {
-    window.localStorage.setItem(CUSTOM_FOLDERS_KEY, JSON.stringify(folders));
-  } catch {
-    // ignore storage errors
-  }
 }
 
 export function isGasConfigured(settings: SyncSettings): boolean {
